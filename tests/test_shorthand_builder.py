@@ -135,6 +135,33 @@ class TestShorthandBuilder(unittest.TestCase):
         #shapes = res["character"]["Shapes"]["default_glyph"]
         #self.assertEqual(len(shapes["path"]), 2)
 
+    def test_variants_order_and_index_preservation(self):
+        """variants() が記述順序を維持し、インデックス付きセレクタを衝突なく登録できることを検証"""
+        builder = (
+            ShorthandDefBuilder()
+            .path("shared_alt", z[0] -- z[3, 3])
+            .char("VarChar")
+                .glyph()
+                    .path("var_char")
+                .variants([
+                    ("@head_e[1]", z[0] -- z[5, 0]),
+                    ("@head_e[-1]", z[0] -- z[6, 0]),
+                    ("@shared[1]", pref("shared_alt")),
+                ])
+            .path("var_char", z[0] -- z[4, 0])
+        )
+
+        res = builder.root().build()
+        glyphs = res["character"]["VarChar"]["glyphs"]
+
+        # 1. 順序が記述通り維持されていること
+        self.assertEqual([g["key"] for g in glyphs], ["@head_e[1]", "@head_e[-1]", "@shared[1]"])
+        # 2. 同名セレクタのインデックス違いが衝突せず別々の長さとして評価されること
+        self.assertAlmostEqual(glyphs[0]["dx"], 5.0, places=3)
+        self.assertAlmostEqual(glyphs[1]["dx"], 6.0, places=3)
+        # 3. 既存の pref() 参照もそのまま紐づくこと
+        self.assertAlmostEqual(glyphs[2]["dx"], 3.0, places=3)
+        self.assertAlmostEqual(glyphs[2]["dy"], -3.0, places=3)
 
 if __name__ == "__main__":
     unittest.main()

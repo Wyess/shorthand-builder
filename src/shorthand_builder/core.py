@@ -3,6 +3,7 @@
 from __future__ import annotations
 from dataclasses import dataclass, field, is_dataclass, fields
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 import math
 from math import radians
 from cmath import rect
@@ -15,7 +16,7 @@ from pyx.metapost.path import (
     tensioncurve,
 )
 
-from lazy_dag import LazyNode, LazyList, LazyDict, LazyRegistry, lazy_func
+from lazy_dag import LazyNode, LazyList, LazyDict, LazyRegistry,LazyRef, lazy_func
 from metasteno import Point as z, Path, Point
 from .model2tags import model2tags
 
@@ -355,6 +356,31 @@ class ShorthandCharBuilder:
             self.is_default_glyph_set = True
         else:
             self._char.glyphs.append(glyph)
+
+    def variants(
+        self, items: Mapping[str, Any] | Iterable[tuple[str, Any]]
+    ) -> "ShorthandCharBuilder":
+        """
+        セレクタとパス（または pref() 参照）のペアを記述順に一括登録する。
+        パス名は衝突を防ぐため、セレクタのインデックスを含めた '{char_snake}.{selector}' で登録する。
+        """
+        pairs = items.items() if isinstance(items, Mapping) else items
+        base_name = camel_to_snake(self.name)
+
+        for selector, path_or_ref in pairs:
+            path_name = f"{base_name}.{selector}"
+            if isinstance(path_or_ref, (LazyRef, LazyNode)) and not isinstance(path_or_ref, (Path, Point)):
+                # すでに pref("...") 等で参照ノードが渡されている場合はそのまま利用
+                target_ref = path_or_ref
+            else:
+                # 新しい Path 式（または LazyNode 演算結果）であればレジストリに登録
+                self.parent.path(path_name, path_or_ref)
+                target_ref = pref(path_name)
+
+            self.glyph(selector).path(target_ref)._flush()
+
+        return self
+
 
 
 class ShorthandGlyphBuilder:
