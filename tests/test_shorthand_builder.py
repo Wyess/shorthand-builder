@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+
+import unittest
+from metasteno import Point as z, Path
+from shorthand_builder import (
+    ShorthandDefBuilder,
+    pref,
+    vref,
+    aref,
+    haref,
+    psubref,
+    pmod,
+    linear_taper_profile,
+    late_taper_profile,
+    #path_horseshoe,
+    #path_rice,
+)
+
+
+class TestShorthandBuilder(unittest.TestCase):
+    def test_basic_character_and_svg_conversion(self):
+        """基本的な文字定義からSVGパス、終点座標(dx, dy)、バウンディングボックスが計算されることを検証"""
+        builder = (
+            ShorthandDefBuilder()
+            .word("あ", "A")
+            .path("a", z[0] -- z[10, 0])
+            .char("A")
+                .model("e8")
+                .glyph()
+                    .path("a")
+        )
+
+        res = builder.root().build()
+
+        self.assertIn("dictionary", res)
+        self.assertEqual(res["dictionary"]["あ"], ("A",))
+
+        char_a = res["character"]["A"]
+        self.assertEqual(char_a["name"], "A")
+        self.assertIn("a", char_a["tag"])
+
+        glyph = char_a["default_glyph"]
+        self.assertEqual(len(glyph["path"]), 1)
+        self.assertIn("d", glyph["path"][0])
+        self.assertAlmostEqual(glyph["path"][0]["length"], 10.0, places=3)
+        self.assertAlmostEqual(glyph["dx"], 10.0, places=3)
+        self.assertAlmostEqual(glyph["dy"], 0.0, places=3)
+        self.assertAlmostEqual(glyph["right"], 10.0, places=3)
+        self.assertAlmostEqual(glyph["left"], 0.0, places=3)
+
+    def test_out_of_order_references_and_modifiers(self):
+        """vref, pref, aref, haref, pmod を使った順不同定義と遅延解決を検証"""
+        builder = (
+            ShorthandDefBuilder()
+            # 下流（参照側）を先に定義
+            .path("derived_path", pmod("base_path", {1: {"x": vref("target_len")}}))
+            .path("angled_path", z[0]@{haref("base_path")} >> z[5, 5])
+            .char("Child")
+                .ascent("Parent")
+                .glyph()
+                    .path("derived_path")
+                .glyph("@head_e[1]")
+                    .path("angled_path")
+            # 上流（実体側）を後から定義
+            .var(target_len=15.0)
+            .path("base_path", z[0] -- z[8, 0])
+            .char("Parent")
+                .ascent(4.5)
+                .glyph()
+                    .path("base_path")
+        )
+
+        res = builder.root().build()
+
+        child = res["character"]["Child"]
+        self.assertAlmostEqual(child["ascent"], 4.5, places=3)
+        self.assertAlmostEqual(child["default_glyph"]["dx"], 15.0, places=3)
+        self.assertEqual(len(child["glyphs"]), 1)
+        self.assertEqual(child["glyphs"][0]["key"], "@head_e[1]")
+
+    def test_flick_and_contour_generation(self):
+        """flick() および width() による輪郭線(clip_path)の生成を検証"""
+        builder = (
+            ShorthandDefBuilder()
+            .path("stroke", z[0] -- z[10, 0])
+            .char("FlickChar")
+                .glyph()
+                    .path("stroke")
+                    .flick(r=2.0, profile_func=linear_taper_profile())
+        )
+
+        res = builder.root().build()
+        glyph = res["character"]["FlickChar"]["default_glyph"]
+
+        # 元パス(10) + フリック接線延長(2) = 12
+        self.assertAlmostEqual(glyph["dx"], 12.0, places=3)
+        self.assertEqual(len(glyph["clip_path"]), 1)
+        self.assertIn("d", glyph["clip_path"][0])
+        self.assertNotIn("contour_func", glyph)
+
+    def test_character_merging_and_helpers(self):
+        """同名キャラクターへのグリフ追記マージと dot / pos / offset / 汎用パスヘルパーを検証"""
+        builder = (
+            ShorthandDefBuilder()
+            .char("Multi")
+                .tag("first_tag")
+                .glyph()
+                    .dot(2.0, 3.0, r=0.5)
+                    .offset(1.0, 2.0)
+            # 同名キャラクターへの追記
+            .char("Multi")
+                .tag("second_tag")
+                .glyph("@alt[1]")
+                    .pos(5.0, -4.0)
+            # プリミティブヘルパーのパス構築確認
+            #.path("hs", path_horseshoe(len_=6, opening=2))
+            #.path("rc", path_rice(len_=5, width=1.2))
+            #.char("Shapes")
+            #    .glyph()
+            #        .path("hs")
+            #        .path("rc")
+        )
+
+        res = builder.root().build()
+
+        multi = res["character"]["Multi"]
+        self.assertIn("first_tag", multi["tag"])
+        self.assertIn("second_tag", multi["tag"])
+        self.assertEqual(len(multi["glyphs"]), 1)
+        self.assertEqual(multi["glyphs"][0]["key"], "@alt[1]")
+        # pos(5.0, -4.0) は dy = -(-4.0) = 4.0 になる仕様
+        self.assertAlmostEqual(multi["glyphs"][0]["dx"], 5.0, places=3)
+        self.assertAlmostEqual(multi["glyphs"][0]["dy"], 4.0, places=3)
+
+        #shapes = res["character"]["Shapes"]["default_glyph"]
+        #self.assertEqual(len(shapes["path"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
+

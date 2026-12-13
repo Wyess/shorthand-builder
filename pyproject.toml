@@ -1,0 +1,21 @@
+[project]
+name = "shorthand-builder"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Wyess", email = "diyhacker@gmail.com" }
+]
+requires-python = ">=3.10"
+dependencies = [
+    "lazy-dag",
+    "metasteno",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.0,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+metasteno = { git = "https://github.com/Wyess/metasteno.git" }
+lazy-dag = { git = "https://github.com/Wyess/lazy-dag.git" }

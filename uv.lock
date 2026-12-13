@@ -1,0 +1,38 @@
+version = 1
+revision = 3
+requires-python = ">=3.10"
+
+[[package]]
+name = "lazy-dag"
+version = "0.1.0"
+source = { git = "https://github.com/Wyess/lazy-dag.git#6dc66375fa40bb42a91b9e584a90fe2c0421810a" }
+
+[[package]]
+name = "metasteno"
+version = "0.1.0"
+source = { git = "https://github.com/Wyess/metasteno.git#49206be88d47d78bdec8c100ca706ee22174104f" }
+dependencies = [
+    { name = "lazy-dag" },
+    { name = "pyx" },
+]
+
+[[package]]
+name = "pyx"
+version = "0.18"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/20/3f/7857705e808c57e97fab4962e474a4785ad5f104fd78078d9aecac87047a/pyx-0.18.tar.gz", hash = "sha256:966da6b5186e06fd3849c210dae92c88e120279c0bbecfe03bda3f763e92d7cc", size = 671450, upload-time = "2026-10-18T12:14:35.83Z" }
+
+[[package]]
+name = "shorthand-builder"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "lazy-dag" },
+    { name = "metasteno" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "lazy-dag", git = "https://github.com/Wyess/lazy-dag.git" },
+    { name = "metasteno", git = "https://github.com/Wyess/metasteno.git" },
+]
