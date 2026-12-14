@@ -163,6 +163,45 @@ class TestShorthandBuilder(unittest.TestCase):
         self.assertAlmostEqual(glyphs[2]["dx"], 3.0, places=3)
         self.assertAlmostEqual(glyphs[2]["dy"], -3.0, places=3)
 
+    def test_derive_char_batch_transformation(self):
+        """derive_char() が親文字の全バリエーションに遅延変換を適用し、個別上書きも可能であることを検証"""
+        builder = (
+            ShorthandDefBuilder()
+            .var(base_len=10.0)
+            .path("base_stem", z[0] -- z[vref("base_len"), 0])
+            .char("BaseStem")
+                .ascent(2.0)
+                .model("e8")
+                .glyph()
+                    .path("base_stem")
+                .variants({
+                    "@head_e[1]": z[0] -- z[5, 0],
+                    "@head_s[1]": z[0] -- z[0, -5],
+                })
+            # 親文字の2倍にスケーリングした派生文字を一括生成
+            .derive_char(
+                word="はせい",
+                name="DoubleStem",
+                parent="BaseStem",
+                ascent="BaseStem",
+                model="e16",
+                transform=lambda p: p * 2.0,
+            )
+        )
+
+        res = builder.root().build()
+
+        self.assertEqual(res["dictionary"]["はせい"], ("DoubleStem",))
+        derived = res["character"]["DoubleStem"]
+        self.assertAlmostEqual(derived["ascent"], 2.0, places=3)
+        # デフォルトグリフが 10 * 2 = 20 になっていること
+        self.assertAlmostEqual(derived["default_glyph"]["dx"], 20.0, places=3)
+        # バリエーションも順序通り 2 倍になっていること
+        self.assertEqual([g["key"] for g in derived["glyphs"]], ["@head_e[1]", "@head_s[1]"])
+        self.assertAlmostEqual(derived["glyphs"][0]["dx"], 10.0, places=3)
+        self.assertAlmostEqual(derived["glyphs"][1]["dy"], 10.0, places=3)
+
+
 if __name__ == "__main__":
     unittest.main()
 

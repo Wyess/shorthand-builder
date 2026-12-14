@@ -293,6 +293,85 @@ class ShorthandDefBuilder:
             self._char_buffers[name] = buf
             # レジストリには SVG変換まで含めた遅延ノードとして登録
             self.reg.register(f"character.{name}", _compile_character_node(buf))
+    def derive_char(
+        self,
+        word: str,
+        reading: Optional[str] = None,
+        name: Optional[str] = None,
+        parent: str = "",
+        transform: Optional[Callable[[Any], Any]] = None,
+        ascent: Optional[Any] = None,
+        model: Optional[Any] = None,
+    ) -> "ShorthandCharBuilder":
+        """親文字のデフォルトグリフとバリエーション群を引き継ぎ、遅延変換を適用して新しい文字を派生定義する"""
+        if not parent:
+            raise ValueError("derive_char() には parent（親文字の識別名）の指定が必須です。")
+
+        base_name = name or (reading if reading else word)
+
+        def lazy_transform(path_ref: Any) -> Any:
+            if transform is None:
+                return path_ref
+            return lazy_func(transform)(path_ref)
+
+        def apply_derived_glyph(g_data: dict, selector: str) -> None:
+            raw_paths = g_data.get("path")
+            path_items = raw_paths._items if hasattr(raw_paths, "_items") else (raw_paths or [])
+            if not path_items:
+                return
+
+            g_builder = char_builder.glyph(selector)
+            if len(path_items) == 1:
+                derived_path_name = f"{base_name}.{selector}"
+                self.path(derived_path_name, lazy_transform(path_items[0]))
+                g_builder.path(derived_path_name)
+            else:
+                for idx, p_item in enumerate(path_items):
+                    derived_path_name = f"{base_name}.{selector}.{idx}"
+                    self.path(derived_path_name, lazy_transform(p_item))
+                    g_builder.path(derived_path_name)
+
+            if g_data.get("flick"):
+                g_builder.flick(
+                    r=g_data["flick_len"],
+                    profile_func=g_data.get("contour_func"),
+                )
+            g_builder._flush()
+
+        # 1. 辞書（dictionary）への単語・読み登録
+        if reading:
+            self.word(reading, base_name)
+        if word:
+            self.word(word, base_name)
+
+        # 2. 派生文字のビルダーを初期化（ascent・modelを登録）
+        char_builder = self.char(base_name)
+        if ascent is not None:
+            char_builder.ascent(ascent)
+        if model is not None:
+            char_builder.model(model)
+
+        # 3. 親文字の default_glyph および全バリエーションを派生
+        if parent in self._char_buffers:
+            parent_buf = self._char_buffers[parent]
+
+            # 3-1. default_glyph の派生
+            raw_default = parent_buf._data.get("default_glyph")
+            if raw_default:
+                d_data = raw_default._data if hasattr(raw_default, "_data") else raw_default
+                apply_derived_glyph(d_data, "default")
+                # 後続の .glyph("default") による個別上書きを許可するためフラグをリセット
+                char_builder.is_default_glyph_set = False
+
+            # 3-2. バリエーション群の順序を保ったまま派生
+            raw_glyphs = parent_buf._data.get("glyphs")
+            glyph_items = raw_glyphs._items if hasattr(raw_glyphs, "_items") else (raw_glyphs or [])
+            for g in glyph_items:
+                g_data = g._data if hasattr(g, "_data") else g
+                apply_derived_glyph(g_data, g_data["key"])
+
+        return char_builder
+
 
     def build(self) -> dict[str, Any]:
         # 未定義参照がないか一括検証
