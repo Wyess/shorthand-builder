@@ -8,7 +8,8 @@ import math
 from math import radians
 from cmath import rect
 import re
-from typing import Callable, Any
+from typing import Callable, Any, Optional
+import copy
 
 import pyx
 from pyx.metapost.path import (
@@ -223,6 +224,51 @@ def _convert_paths_in_glyph(glyph_data: dict) -> dict:
 
     return glyph_data
 
+@lazy_func
+def _derive_character_dict(
+    parent_dict: dict,
+    base_name: str,
+    transform: Optional[Callable[[Any], Any]],
+    override_dict: dict,
+) -> dict:
+    """評価時に親文字の生辞書から派生文字の辞書を動的に生成・マージする"""
+    result = copy.deepcopy(parent_dict)
+    result["name"] = base_name
+
+    # タグ・ascent の上書きマージ
+    result["tag"] = set(result.get("tag", set())) | set(override_dict.get("tag", set()))
+    if override_dict.get("ascent") is not None:
+        result["ascent"] = override_dict["ascent"]
+
+    def apply_tx(glyph_data: dict) -> dict:
+        if transform is None or not glyph_data:
+            return glyph_data
+        raw_paths = glyph_data.get("path", [])
+        if raw_paths and all(isinstance(p, Path) for p in raw_paths):
+            glyph_data["path"] = [transform(p) for p in raw_paths]
+        return glyph_data
+
+    # default_glyph の変換と個別上書き
+    if override_dict.get("_is_default_set"):
+        result["default_glyph"] = override_dict["default_glyph"]
+    elif result.get("default_glyph"):
+        apply_tx(result["default_glyph"])
+
+    # glyphs バリエーションの変換と個別上書き
+    overridden_glyphs = {g["key"]: g for g in override_dict.get("glyphs", [])}
+    new_glyphs = []
+    for g in result.get("glyphs", []):
+        key = g["key"]
+        if key in overridden_glyphs:
+            new_glyphs.append(overridden_glyphs.pop(key))
+        else:
+            new_glyphs.append(apply_tx(g))
+    # 親になかった新規追加バリエーションがあれば末尾に追加
+    new_glyphs.extend(overridden_glyphs.values())
+    result["glyphs"] = new_glyphs
+
+    return result
+
 
 @lazy_func
 def _compile_character_node(char_dict: dict) -> dict:
@@ -245,14 +291,31 @@ class ShorthandDefBuilder:
         # 同一キャラクターへの追記を動的に追跡するためのバッファ
         self._char_buffers: dict[str, LazyDict] = {}
 
+# チェーン末尾で未フラッシュの子ビルダー（CharBuilder / GlyphBuilder）を追跡
+        self._active_builder: Any = None
+
+    def _flush_active(self) -> None:
+            """チェーン末尾に未フラッシュの子ビルダーが残っていればすべてフラッシュする"""
+            while self._active_builder is not None:
+                b = self._active_builder
+                self._active_builder = None
+                b._flush()
+
     def root(self) -> ShorthandDefBuilder:
+        self._flush_active()
         return self
 
     def char(self, name: str, add_name_tag: bool = True) -> ShorthandCharBuilder:
-        return ShorthandCharBuilder(self, name, add_name_tag)
+        self._flush_active()
+        cb = ShorthandCharBuilder(self, name, add_name_tag)
+        self._active_builder = cb
+        return cb
 
     def mark(self, name: str, add_name_tag: bool = True) -> ShorthandCharBuilder:
-        return ShorthandCharBuilder(self, name, add_name_tag, add_mark_tag=True)
+        self._flush_active()
+        cb = ShorthandCharBuilder(self, name, add_name_tag, add_mark_tag=True)
+        self._active_builder = cb
+        return cb
 
     def path(self, name: str, path: Any) -> ShorthandDefBuilder:
         self.reg.register(f"path.{name}", path)
@@ -275,24 +338,46 @@ class ShorthandDefBuilder:
             self.dictionary[index] = chars
         return self
 
-    def _register_or_append_char(self, name: str, char_obj: Character) -> None:
+    def _register_or_append_char(
+        self,
+        name: str,
+        char_obj: Character,
+        is_default_set: bool = False,
+        explicit_ascent: bool = False,
+    ) -> None:
         raw_dict = smart_asdict(char_obj)
         if name in self._char_buffers:
             buf = self._char_buffers[name]
             buf._data["tag"].update(raw_dict["tag"])
-            buf._data["glyphs"].extend(raw_dict["glyphs"])
+            if is_default_set:
+                buf._data["default_glyph"] = raw_dict["default_glyph"]
+                buf._data["_is_default_set"] = True
+            if explicit_ascent:
+                buf._data["ascent"] = raw_dict["ascent"]
+            # 既存バリエーションと同名なら置換、新規なら追記
+            existing_glyphs = buf._data["glyphs"]._items
+            for new_g in raw_dict["glyphs"]:
+                for i, old_g in enumerate(existing_glyphs):
+                    if old_g["key"] == new_g["key"]:
+                        existing_glyphs[i] = new_g
+                        break
+                else:
+                    existing_glyphs.append(new_g)
             buf._evaluated = False
         else:
             buf = LazyDict({
                 "name": raw_dict["name"],
-                "ascent": raw_dict["ascent"],
+                "ascent": raw_dict["ascent"] if explicit_ascent else (raw_dict["ascent"] or 0.0),
                 "tag": set(raw_dict["tag"]),
                 "default_glyph": raw_dict["default_glyph"],
+                "_is_default_set": is_default_set,
                 "glyphs": LazyList(raw_dict["glyphs"], name=f"char.{name}.glyphs"),
             }, name=f"char.{name}.raw")
             self._char_buffers[name] = buf
-            # レジストリには SVG変換まで含めた遅延ノードとして登録
+            # 派生元の前方参照用（SVG変換前の生データ）と最終コンパイル済みの両方を登録
+            self.reg.register(f"raw_character.{name}", buf)
             self.reg.register(f"character.{name}", _compile_character_node(buf))
+
     def derive_char(
         self,
         word: str,
@@ -303,40 +388,11 @@ class ShorthandDefBuilder:
         ascent: Optional[Any] = None,
         model: Optional[Any] = None,
     ) -> "ShorthandCharBuilder":
-        """親文字のデフォルトグリフとバリエーション群を引き継ぎ、遅延変換を適用して新しい文字を派生定義する"""
+        """親文字の定義順に関わらず、全バリエーションへの遅延変換と個別上書きを行う"""
         if not parent:
             raise ValueError("derive_char() には parent（親文字の識別名）の指定が必須です。")
 
         base_name = name or (reading if reading else word)
-
-        def lazy_transform(path_ref: Any) -> Any:
-            if transform is None:
-                return path_ref
-            return lazy_func(transform)(path_ref)
-
-        def apply_derived_glyph(g_data: dict, selector: str) -> None:
-            raw_paths = g_data.get("path")
-            path_items = raw_paths._items if hasattr(raw_paths, "_items") else (raw_paths or [])
-            if not path_items:
-                return
-
-            g_builder = char_builder.glyph(selector)
-            if len(path_items) == 1:
-                derived_path_name = f"{base_name}.{selector}"
-                self.path(derived_path_name, lazy_transform(path_items[0]))
-                g_builder.path(derived_path_name)
-            else:
-                for idx, p_item in enumerate(path_items):
-                    derived_path_name = f"{base_name}.{selector}.{idx}"
-                    self.path(derived_path_name, lazy_transform(p_item))
-                    g_builder.path(derived_path_name)
-
-            if g_data.get("flick"):
-                g_builder.flick(
-                    r=g_data["flick_len"],
-                    profile_func=g_data.get("contour_func"),
-                )
-            g_builder._flush()
 
         # 1. 辞書（dictionary）への単語・読み登録
         if reading:
@@ -344,36 +400,41 @@ class ShorthandDefBuilder:
         if word:
             self.word(word, base_name)
 
-        # 2. 派生文字のビルダーを初期化（ascent・modelを登録）
+        # 2. 個別上書き内容を蓄積する専用バッファを先に作成
+        override_buf = LazyDict({
+            "name": base_name,
+            "ascent": None,
+            "tag": set(),
+            "default_glyph": None,
+            "_is_default_set": False,
+            "glyphs": LazyList([], name=f"char.{base_name}.override_glyphs"),
+        }, name=f"char.{base_name}.override")
+        self._char_buffers[base_name] = override_buf
+
+        # 3. 親文字（未定義でも前方参照）と上書きバッファを合成する遅延ノードを登録
+        parent_raw_ref = self.reg.ref(f"raw_character.{parent}")
+        derived_raw_node = _derive_character_dict(
+            parent_raw_ref,
+            base_name,
+            transform,
+            override_buf,
+        )
+        self.reg.register(f"raw_character.{base_name}", derived_raw_node)
+        self.reg.register(f"character.{base_name}", _compile_character_node(derived_raw_node))
+
+        # 4. 後続の .glyph() による個別上書きを受け付けるビルダーを返す
         char_builder = self.char(base_name)
         if ascent is not None:
             char_builder.ascent(ascent)
         if model is not None:
             char_builder.model(model)
 
-        # 3. 親文字の default_glyph および全バリエーションを派生
-        if parent in self._char_buffers:
-            parent_buf = self._char_buffers[parent]
-
-            # 3-1. default_glyph の派生
-            raw_default = parent_buf._data.get("default_glyph")
-            if raw_default:
-                d_data = raw_default._data if hasattr(raw_default, "_data") else raw_default
-                apply_derived_glyph(d_data, "default")
-                # 後続の .glyph("default") による個別上書きを許可するためフラグをリセット
-                char_builder.is_default_glyph_set = False
-
-            # 3-2. バリエーション群の順序を保ったまま派生
-            raw_glyphs = parent_buf._data.get("glyphs")
-            glyph_items = raw_glyphs._items if hasattr(raw_glyphs, "_items") else (raw_glyphs or [])
-            for g in glyph_items:
-                g_data = g._data if hasattr(g, "_data") else g
-                apply_derived_glyph(g_data, g_data["key"])
-
         return char_builder
 
-
     def build(self) -> dict[str, Any]:
+        # チェーン末尾の未フラッシュ要素を確定させる
+        self._flush_active()
+
         # 未定義参照がないか一括検証
         self.reg.validate()
 
@@ -397,9 +458,18 @@ class ShorthandCharBuilder:
         if add_mark_tag:
             self.tag("mark")
         self.is_default_glyph_set = False
+        self._is_ascent_set = False
+
 
     def _flush(self) -> None:
-        self.parent._register_or_append_char(self.name, self._char)
+        if self.parent._active_builder is self:
+            self.parent._active_builder = None
+        self.parent._register_or_append_char(
+            self.name,
+            self._char,
+            is_default_set=self.is_default_glyph_set,
+            explicit_ascent=self._is_ascent_set,
+        )
 
     def __getattr__(self, name: str):
         if hasattr(self.parent, name):
@@ -418,15 +488,20 @@ class ShorthandCharBuilder:
             self.tag(tag)
         return self
 
+
     def ascent(self, ascent: str | float | LazyNode) -> ShorthandCharBuilder:
-        if isinstance(ascent, str):
-            self._char.ascent = aref(ascent, self.parent.reg)
-        else:
-            self._char.ascent = ascent
-        return self
+            if isinstance(ascent, str):
+                self._char.ascent = aref(ascent, self.parent.reg)
+            else:
+                self._char.ascent = ascent
+            self._is_ascent_set = True
+            return self
+ 
 
     def glyph(self, key: str = "default") -> ShorthandGlyphBuilder:
-        return ShorthandGlyphBuilder(self, key, ascent=self._char.ascent)
+        gb = ShorthandGlyphBuilder(self, key, ascent=self._char.ascent)
+        self.parent._active_builder = gb
+        return gb
 
     def append_glyph(self, glyph: Glyph) -> None:
         if glyph.key == 'default':
@@ -470,6 +545,8 @@ class ShorthandGlyphBuilder:
 
     def _flush(self) -> None:
         self.parent.append_glyph(self._glyph)
+        self.parent.parent._active_builder = self.parent
+
 
     def __getattr__(self, name: str):
         if hasattr(Glyph, name):

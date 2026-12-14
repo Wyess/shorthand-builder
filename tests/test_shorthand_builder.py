@@ -202,6 +202,85 @@ class TestShorthandBuilder(unittest.TestCase):
         self.assertAlmostEqual(derived["glyphs"][1]["dy"], 10.0, places=3)
 
 
+    def test_derive_char_out_of_order(self):
+        """親文字より先に derive_char() を呼び出しても、build() 時に遅延解決・個別上書きされることを検証"""
+        builder = ShorthandDefBuilder()
+
+        # 1. 【先に派生文字を定義】まだ親文字 "BaseAhead" は存在しない
+        (
+            builder
+            .derive_char(
+                word="さきだし",
+                name="DerivedFirst",
+                parent="BaseAhead",
+                transform=lambda p: p * 2.0,
+            )
+            # 個別上書き（single バリエーションだけ 3.0 倍の専用パスで上書き）
+            .glyph("single")
+            .path(z[0, 0] >> z[30, 0])
+            .root()
+            # 2. 【後から親文字を定義】
+            .char("BaseAhead")
+            .glyph("default")
+            .path(z[0, 0] >> z[10, 0])
+            .glyph("single")
+            .path(z[0, 0] >> z[10, 0])
+            .glyph("double")
+            .path(z[0, 0] >> z[10, 0])
+        )
+
+        res = builder.build()
+        derived = res["character"]["DerivedFirst"]
+
+        # 辞書への登録確認
+        self.assertEqual(res["dictionary"]["さきだし"], ("DerivedFirst",))
+
+        # default_glyph は親の 10 -> 2.0倍で 20.0 に変換されていること
+        self.assertAlmostEqual(derived["default_glyph"]["dx"], 20.0)
+
+        # バリエーション群の順序と個別上書きの確認
+        glyphs = {g["key"]: g for g in derived["glyphs"]}
+        self.assertEqual([g["key"] for g in derived["glyphs"]], ["single", "double"])
+        self.assertAlmostEqual(glyphs["single"]["dx"], 30.0)  # 個別上書きが優先されている
+        self.assertAlmostEqual(glyphs["double"]["dx"], 20.0)  # 親からの一括変換が適用されている
+
+    def test_derive_char_multi_level_chain(self):
+        """多段派生（孫 -> 子 -> 親 の逆順定義）が連鎖的に遅延評価されることを検証"""
+        builder = ShorthandDefBuilder()
+
+        # 孫（2.0倍） -> 子（1.5倍） -> 親（長さ10） の完全な逆順で定義
+        (
+            builder
+            .derive_char(
+                word="まご",
+                name="GrandChild",
+                parent="ChildNode",
+                transform=lambda p: p * 2.0,
+            )
+            .derive_char(
+                word="こ",
+                name="ChildNode",
+                parent="RootParent",
+                transform=lambda p: p * 1.5,
+            )
+            .char("RootParent")
+            .ascent(5.0)
+            .glyph("default")
+            .path(z[0, 0] >> z[10, 0])
+            .glyph("v1")
+            .path(z[0, 0] >> z[10, 0])
+        )
+
+        res = builder.build()
+        grand_child = res["character"]["GrandChild"]
+
+        # 10.0 * 1.5 * 2.0 = 30.0 になっていること
+        self.assertAlmostEqual(grand_child["default_glyph"]["dx"], 30.0)
+        self.assertAlmostEqual(grand_child["glyphs"][0]["dx"], 30.0)
+        # ascent が親から引き継がれていること
+        self.assertAlmostEqual(grand_child["ascent"], 5.0)
+
+
 if __name__ == "__main__":
     unittest.main()
 
