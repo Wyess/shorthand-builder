@@ -24,7 +24,7 @@ sdist = { url = "https://files.pythonhosted.org/packages/20/3f/7857705e808c57e97
 
 [[package]]
 name = "shorthand-builder"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "lazy-dag" },
