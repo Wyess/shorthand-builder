@@ -272,6 +272,8 @@ def _derive_character_dict(
 
 @lazy_func
 def _compile_character_node(char_dict: dict) -> dict:
+    char_dict.pop("_is_default_set", None)
+
     """1文字分の辞書を解決・SVG変換する遅延ノード関数"""
     if char_dict.get('default_glyph'):
         _convert_paths_in_glyph(char_dict['default_glyph'])

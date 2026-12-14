@@ -231,6 +231,8 @@ class TestShorthandBuilder(unittest.TestCase):
 
         res = builder.build()
         derived = res["character"]["DerivedFirst"]
+        self.assertNotIn("_is_default_set", derived)
+
 
         # 辞書への登録確認
         self.assertEqual(res["dictionary"]["さきだし"], ("DerivedFirst",))
