@@ -587,10 +587,22 @@ class ShorthandGlyphBuilder:
         return self
 
     def path(self, path: str | Path | LazyNode) -> ShorthandGlyphBuilder:
+        reg = self.parent.parent.reg
         if isinstance(path, str):
-            self._glyph.path.append(pref(path, self.parent.parent.reg))
-        else:
+            # 文字列が渡された場合は既存のパス名を参照
+            self._glyph.path.append(pref(path, reg))
+        elif isinstance(path, (LazyRef, LazyNode)) and not isinstance(path, (Path, Point)):
+            # すでに pref("...") 等で参照ノードが渡されている場合はそのまま利用
             self._glyph.path.append(path)
+        else:
+            # Path式や未登録の演算式が渡された場合は、自動でレジストリに登録してから参照する
+            base_name = camel_to_snake(self.parent.name)
+            path_name = base_name if self.key == "default" else f"{base_name}.{self.key}"
+            # 1つのグリフに複数パスを追加するケース（.path(p1).path(p2)）での名前衝突を回避
+            if self._glyph.path:
+                path_name = f"{path_name}.{len(self._glyph.path)}"
+            self.parent.parent.path(path_name, path)
+            self._glyph.path.append(pref(path_name, reg))
         return self
 
     def pos(self, x: float | complex, y: float | None = None) -> ShorthandGlyphBuilder:

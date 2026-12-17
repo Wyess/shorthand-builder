@@ -282,6 +282,40 @@ class TestShorthandBuilder(unittest.TestCase):
         # ascent が親から引き継がれていること
         self.assertAlmostEqual(grand_child["ascent"], 5.0)
 
+    def test_glyph_path_auto_registration_and_reuse(self):
+        """glyph().path() に直接パス式を渡した際、自動でレジストリに登録され他から参照できることを検証"""
+        builder = ShorthandDefBuilder()
+
+        (
+            builder
+            .char("AutoPathChar")
+            # default グリフにパス式を直接渡す -> "auto_path_char" として自動登録される
+            .glyph()
+                .path(z[0, 0] >> z[10, 0])
+            # バリエーションにパス式を直接渡す -> "auto_path_char.@head_e[1]" として自動登録される
+            .glyph("@head_e[1]")
+                .path(z[0, 0] >> z[15, 0])
+            # 同じ文字の別バリエーションから、直前で自動登録されたパス名を文字列で再利用
+            .glyph("@head_er[1]")
+                .path("auto_path_char.@head_e[1]")
+            # 別の文字からも、自動登録されたパス名を参照できる
+            .char("OtherRefChar")
+            .glyph()
+                .path("auto_path_char")
+        )
+
+        res = builder.build()
+        char_a = res["character"]["AutoPathChar"]
+        char_b = res["character"]["OtherRefChar"]
+
+        # default グリフの変換確認
+        self.assertAlmostEqual(char_a["default_glyph"]["dx"], 10.0)
+        # @head_e[1] とそれを文字列参照した @head_er[1] が両方 15.0 になっていること
+        glyphs = {g["key"]: g for g in char_a["glyphs"]}
+        self.assertAlmostEqual(glyphs["@head_e[1]"]["dx"], 15.0)
+        self.assertAlmostEqual(glyphs["@head_er[1]"]["dx"], 15.0)
+        # 別文字からの参照も解決されていること
+        self.assertAlmostEqual(char_b["default_glyph"]["dx"], 10.0)
 
 if __name__ == "__main__":
     unittest.main()
