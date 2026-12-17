@@ -317,6 +317,50 @@ class TestShorthandBuilder(unittest.TestCase):
         # 別文字からの参照も解決されていること
         self.assertAlmostEqual(char_b["default_glyph"]["dx"], 10.0)
 
+    def test_variants_multiple_paths_per_key(self):
+        """variants() で1つのセレクタに対して複数パス（リスト・タプル・文字列参照混在）を登録できることを検証"""
+        builder = ShorthandDefBuilder()
+
+        (
+            builder
+            .path("shared_stroke", z[0, 0] >> z[5, 0])
+            .char("MultiPathVarChar")
+            .glyph()
+                .path(z[0, 0] >> z[10, 0])
+            .variants({
+                # 単一パス（従来通り）
+                "@head_e[1]": z[0, 0] >> z[12, 0],
+                # 複数パス（生パス式のリスト）
+                "@head_s[1]": [
+                    z[0, 0] >> z[10, 0],
+                    z[0, -2] >> z[10, -2],
+                ],
+                # 複数パス（文字列パス名と pref() と生パス式の混在タプル）
+                "@head_ne[1]": (
+                    "shared_stroke",
+                    pref("shared_stroke") @ z[0, -3],
+                    z[0, -6] >> z[8, -6],
+                ),
+            })
+        )
+
+        res = builder.build()
+        glyphs = {g["key"]: g for g in res["character"]["MultiPathVarChar"]["glyphs"]}
+
+        # 単一パスの確認
+        self.assertEqual(len(glyphs["@head_e[1]"]["path"]), 1)
+        self.assertAlmostEqual(glyphs["@head_e[1]"]["dx"], 12.0)
+
+        # 複数パス（2本）の確認
+        self.assertEqual(len(glyphs["@head_s[1]"]["path"]), 2)
+        self.assertAlmostEqual(glyphs["@head_s[1]"]["dx"], 10.0)
+        self.assertAlmostEqual(glyphs["@head_s[1]"]["bottom"], 2.0)
+
+        # 複数パス（3本・混在）の確認
+        self.assertEqual(len(glyphs["@head_ne[1]"]["path"]), 3)
+        self.assertAlmostEqual(glyphs["@head_ne[1]"]["dx"], 8.0)
+        self.assertAlmostEqual(glyphs["@head_ne[1]"]["bottom"], 6.0)
+
+
 if __name__ == "__main__":
     unittest.main()
-

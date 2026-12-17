@@ -517,26 +517,30 @@ class ShorthandCharBuilder:
         self, items: Mapping[str, Any] | Iterable[tuple[str, Any]]
     ) -> "ShorthandCharBuilder":
         """
-        セレクタとパス（または pref() 参照）のペアを記述順に一括登録する。
-        パス名は衝突を防ぐため、セレクタのインデックスを含めた '{char_snake}.{selector}' で登録する。
+        セレクタとパス（単一、または複数パスのリスト/タプル）のペアを記述順に一括登録する。
         """
         pairs = items.items() if isinstance(items, Mapping) else items
         base_name = camel_to_snake(self.name)
+        reg = self.parent.reg
 
-        for selector, path_or_ref in pairs:
-            path_name = f"{base_name}.{selector}"
-            if isinstance(path_or_ref, (LazyRef, LazyNode)) and not isinstance(path_or_ref, (Path, Point)):
-                # すでに pref("...") 等で参照ノードが渡されている場合はそのまま利用
-                target_ref = path_or_ref
-            else:
-                # 新しい Path 式（または LazyNode 演算結果）であればレジストリに登録
-                self.parent.path(path_name, path_or_ref)
-                target_ref = pref(path_name)
+        for selector, path_spec in pairs:
+            path_list = list(path_spec) if isinstance(path_spec, (list, tuple)) else [path_spec]
+            g_builder = self.glyph(selector)
 
-            self.glyph(selector).path(target_ref)._flush()
+            for idx, p in enumerate(path_list):
+                if isinstance(p, str):
+                    g_builder.path(p)
+                elif isinstance(p, (LazyRef, LazyNode)) and not isinstance(p, (Path, Point)):
+                    g_builder.path(p)
+                else:
+                    suffix = f".{idx}" if len(path_list) > 1 else ""
+                    path_name = f"{base_name}.{selector}{suffix}"
+                    self.parent.path(path_name, p)
+                    g_builder.path(pref(path_name, reg))
+
+            g_builder._flush()
 
         return self
-
 
 
 class ShorthandGlyphBuilder:
